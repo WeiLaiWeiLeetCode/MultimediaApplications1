@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D FPS 場景生存</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; user-select: none; }
+        canvas { display: block; }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body oncontextmenu="return false;">
+
+    <!-- 遊戲 HUD -->
+    <div id="hud" class="absolute inset-0 pointer-events-none hidden z-0">
+        <div class="absolute top-1/2 left-1/2 w-2 h-2 bg-green-400 rounded-full -translate-x-1/2 -translate-y-1/2 mix-blend-difference shadow-[0_0_5px_#0f0]"></div>
+        <div id="damage-overlay" class="absolute inset-0 bg-red-600 opacity-0 transition-opacity duration-100"></div>
+
+        <div class="absolute bottom-24 right-6 bg-gray-900/80 text-white font-bold px-4 py-2 rounded-lg text-lg flex items-center gap-2 shadow-lg border border-gray-600">
+            按 C 切換武器
+        </div>
+
+        <div id="vehicle-hud" class="absolute bottom-36 right-6 bg-yellow-600/90 text-white font-bold px-6 py-3 rounded-xl text-xl hidden items-center gap-2 shadow-[0_0_15px_rgba(234,179,8,0.5)] border-2 border-yellow-400">
+            🚗 駕駛中 (按 F 下車)
+        </div>
+
+        <div class="absolute top-6 right-6 bg-yellow-500/90 text-white font-black px-5 py-2 rounded-xl text-2xl flex items-center gap-3 shadow-lg border border-yellow-400">
+            <span>🪙</span> <span id="coin-count">0</span>
+        </div>
+        
+        <div class="absolute bottom-6 right-6 bg-blue-600/90 text-white font-black px-6 py-3 rounded-2xl text-3xl flex items-center gap-3 shadow-lg border border-blue-400">
+            <span id="weapon-icon">🔫</span> <span id="ammo-count">50</span>
+        </div>
+        
+        <div class="absolute bottom-6 left-6 bg-gray-900/90 p-4 rounded-2xl w-72 shadow-lg border border-gray-700">
+            <div class="text-white font-black mb-2 flex justify-between text-xl">
+                <span class="text-red-400">HP</span> <span id="health-text">100</span>
+            </div>
+            <div class="w-full bg-gray-700 rounded-full h-6 border border-gray-600 overflow-hidden">
+                <div id="health-bar" class="bg-gradient-to-r from-red-600 to-red-400 h-full transition-all duration-200" style="width: 100%"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- UI 覆蓋層 -->
+    <div id="ui-layer" class="absolute inset-0 flex flex-col items-center justify-center bg-black/80 z-10 transition-opacity duration-300">
+        
+        <!-- 自動載入面板 (拔除上傳按鈕，改為自動下載提示) -->
+        <div id="setup-panel" class="bg-gray-900 p-8 rounded-xl shadow-2xl text-white text-center flex flex-col items-center gap-6 max-w-md w-full border border-gray-700">
+            <div>
+                <h1 class="text-3xl font-bold mb-2 text-blue-400">FPS 場景探索器</h1>
+                <p class="text-gray-400 text-sm">正在從伺服器取得地圖資源...</p>
+            </div>
+            
+            <div id="loading-indicator" class="flex w-full flex-col items-center gap-3">
+                <div class="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+                <span id="loading-text" class="text-blue-400 font-medium">連線中...</span>
+            </div>
+        </div>
+
+        <div id="start-panel" class="hidden cursor-pointer bg-gray-900/95 p-8 rounded-xl shadow-2xl text-white text-center flex flex-col items-center gap-6 border border-gray-700 hover:bg-gray-800 transition-colors">
+            <h2 class="text-4xl font-black text-green-400">載入完成！</h2>
+            <p class="text-xl">點擊此處開始遊戲</p>
+            <div class="text-left bg-black/50 p-4 rounded-lg w-full mt-2 text-gray-300 space-y-2">
+                <p>🖱️ <b>左鍵</b>：攻擊 / <b>右鍵</b>：開啟商店</p>
+                <p>⌨️ <b>WASD</b>：移動 / <b>C</b>：切換武器 / <b>F</b>：乘坐載具</p>
+            </div>
+        </div>
+
+        <!-- 商店面板 -->
+        <div id="shop-panel" class="hidden bg-gray-900/95 p-8 rounded-xl shadow-2xl text-white flex-col items-center gap-6 border border-yellow-500 max-w-lg w-full">
+            <h2 class="text-4xl font-black text-yellow-400 flex items-center gap-2">🛒 戰備商店 <span class="text-lg text-gray-300 ml-4">(擁有: 🪙<span id="shop-coins">0</span>)</span></h2>
+            
+            <div class="grid grid-cols-1 gap-4 w-full">
+                <button onclick="window.buyItem('ammo', 5, this)" class="flex justify-between items-center bg-gray-800 p-4 rounded-lg hover:bg-gray-700 border border-gray-600 transition">
+                    <span class="text-xl">📦 彈藥 (+30發)</span>
+                    <span class="text-yellow-400 font-bold text-xl">5 🪙</span>
+                </button>
+                <button id="buy-knife-btn" onclick="window.buyItem('knife', 10, this)" class="flex justify-between items-center bg-gray-800 p-4 rounded-lg hover:bg-gray-700 border border-gray-600 transition">
+                    <span class="text-xl">🔪 戰鬥小刀 (無限耐久)</span>
+                    <span class="text-yellow-400 font-bold text-xl">10 🪙</span>
+                </button>
+                <button onclick="window.buyItem('motorcycle', 30, this)" class="flex justify-between items-center bg-gray-800 p-4 rounded-lg hover:bg-gray-700 border border-gray-600 transition">
+                    <span class="text-xl">🏍️ 越野機車 (撞擊輾壓)</span>
+                    <span class="text-yellow-400 font-bold text-xl">30 🪙</span>
+                </button>
+                <button onclick="window.buyItem('car', 50, this)" class="flex justify-between items-center bg-gray-800 p-4 rounded-lg hover:bg-gray-700 border border-gray-600 transition">
+                    <span class="text-xl">🚗 重型汽車 (高範圍撞擊)</span>
+                    <span class="text-yellow-400 font-bold text-xl">50 🪙</span>
+                </button>
+            </div>
+
+            <button id="close-shop-btn" class="mt-4 bg-gray-700 text-white font-bold py-3 px-8 rounded-full hover:bg-gray-600 transition-colors w-full text-lg">
+                回到遊戲
+            </button>
+        </div>
+
+        <div id="game-over-panel" class="hidden bg-red-900/90 p-10 rounded-2xl shadow-2xl text-white text-center flex-col items-center gap-6 border border-red-500">
+            <h2 class="text-6xl font-black text-white drop-shadow-lg">YOU DIED</h2>
+            <p class="text-2xl mt-2">收集金幣：<span id="final-score" class="text-yellow-400 font-bold">0</span></p>
+            <button id="restart-btn" class="mt-6 bg-white text-red-900 font-bold py-3 px-8 rounded-full hover:bg-gray-200 transition-colors text-xl">
+                重新挑戰
+            </button>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+        let camera, scene, renderer, controls;
+        let currentModel = null;
+        // 定義伺服器上的 GLB 檔案名稱 (需與上傳至 GitHub 的檔名完全一致)
+        const MODEL_URL = './campus.glb'; 
+        let sceneBox = { center: null, size: null, min: null, max: null };
+
+        let health = 100, ammo = 50, coins = 50; 
+        let isGameOver = false, isGameStarted = false;
+        let lastShootTime = 0, pendingShopOpen = false;
+
+        const bullets = [], enemies = [], items = [], vehicles = [];
+        let gunGroup, knifeGroup;
+        let ownedWeapons = ['gun'];
+        let currentWeaponIndex = 0;
+        let currentVehicle = null;
+
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        let prevTime = performance.now();
+        const velocity = new THREE.Vector3(), direction = new THREE.Vector3();
+        let baseMovementSpeed = 50.0, currentMovementSpeed = 50.0, enemySpawnTimer = 0;
+
+        const uiLayer = document.getElementById('ui-layer'), hud = document.getElementById('hud');
+        const setupPanel = document.getElementById('setup-panel'), startPanel = document.getElementById('start-panel');
+        const shopPanel = document.getElementById('shop-panel'), gameOverPanel = document.getElementById('game-over-panel');
+        const weaponIcon = document.getElementById('weapon-icon'), vehicleHud = document.getElementById('vehicle-hud');
+
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        const audioCtx = new AudioContext();
+
+        function playSound(type) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            const now = audioCtx.currentTime;
+
+            if (type === 'shoot') {
+                osc.type = 'square'; osc.frequency.setValueAtTime(250, now); osc.frequency.exponentialRampToValueAtTime(40, now + 0.1);
+                gain.gain.setValueAtTime(0.05, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+                osc.start(now); osc.stop(now + 0.1);
+            } else if (type === 'knife') {
+                osc.type = 'triangle'; osc.frequency.setValueAtTime(800, now); osc.frequency.linearRampToValueAtTime(100, now + 0.1);
+                gain.gain.setValueAtTime(0.08, now); gain.gain.linearRampToValueAtTime(0, now + 0.1);
+                osc.start(now); osc.stop(now + 0.1);
+            } else if (type === 'empty') {
+                osc.type = 'triangle'; osc.frequency.setValueAtTime(100, now);
+                gain.gain.setValueAtTime(0.05, now); gain.gain.linearRampToValueAtTime(0, now + 0.1);
+                osc.start(now); osc.stop(now + 0.1);
+            } else if (type === 'enemyHurt') {
+                osc.type = 'sawtooth'; osc.frequency.setValueAtTime(150, now); osc.frequency.exponentialRampToValueAtTime(50, now + 0.2);
+                gain.gain.setValueAtTime(0.1, now); gain.gain.linearRampToValueAtTime(0, now + 0.2);
+                osc.start(now); osc.stop(now + 0.2);
+            } else if (type === 'coin') {
+                osc.type = 'sine'; osc.frequency.setValueAtTime(900, now); osc.frequency.setValueAtTime(1200, now + 0.1);
+                gain.gain.setValueAtTime(0.1, now); gain.gain.linearRampToValueAtTime(0, now + 0.3);
+                osc.start(now); osc.stop(now + 0.3);
+            } else if (type === 'buy') {
+                osc.type = 'square'; osc.frequency.setValueAtTime(400, now); osc.frequency.setValueAtTime(800, now + 0.1); osc.frequency.setValueAtTime(1200, now + 0.2);
+                gain.gain.setValueAtTime(0.1, now); gain.gain.linearRampToValueAtTime(0, now + 0.3);
+                osc.start(now); osc.stop(now + 0.3);
+            }
+        }
+
+        init();
+        animate();
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x111111);
+            scene.fog = new THREE.FogExp2(0x111111, 0.002);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 5000);
+            scene.add(camera);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
+            scene.add(ambientLight);
+            const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.5);
+            hemiLight.position.set(0, 200, 0);
+            scene.add(hemiLight);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            document.body.appendChild(renderer.domElement);
+
+            controls = new PointerLockControls(camera, document.body);
+
+            gunGroup = new THREE.Group();
+            const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.4), new THREE.MeshLambertMaterial({ color: 0x333333 }));
+            barrel.position.z = -0.1;
+            const sight = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.04, 0.02), new THREE.MeshLambertMaterial({ color: 0x00ff00 }));
+            sight.position.set(0, 0.06, -0.25);
+            gunGroup.add(barrel, sight);
+            gunGroup.position.set(0.25, -0.2, -0.4);
+            camera.add(gunGroup);
+
+            knifeGroup = new THREE.Group();
+            const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.15, 0.03), new THREE.MeshLambertMaterial({ color: 0x5c4033 }));
+            handle.position.y = -0.05;
+            const blade = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.25, 0.05), new THREE.MeshLambertMaterial({ color: 0xdddddd }));
+            blade.position.y = 0.15;
+            knifeGroup.add(handle, blade);
+            knifeGroup.position.set(0.25, -0.2, -0.3);
+            knifeGroup.rotation.x = Math.PI / 4;
+            knifeGroup.visible = false;
+            camera.add(knifeGroup);
+
+            controls.addEventListener('lock', function () {
+                if(isGameOver) return;
+                uiLayer.style.display = 'none';
+                hud.style.display = 'block';
+                if(audioCtx.state === 'suspended') audioCtx.resume();
+            });
+
+            controls.addEventListener('unlock', function () {
+                hud.style.display = 'none';
+                if (!isGameOver && isGameStarted) {
+                    uiLayer.style.display = 'flex';
+                    if (pendingShopOpen) {
+                        shopPanel.style.display = 'flex';
+                        startPanel.style.display = 'none';
+                        document.getElementById('shop-coins').innerText = coins;
+                        pendingShopOpen = false;
+                    } else {
+                        startPanel.style.display = 'flex';
+                        shopPanel.style.display = 'none';
+                    }
+                }
+            });
+
+            startPanel.addEventListener('click', function () { controls.lock(); isGameStarted = true; });
+            document.getElementById('close-shop-btn').addEventListener('click', () => { controls.lock(); });
+            document.getElementById('restart-btn').addEventListener('click', restartGame);
+            document.addEventListener('keydown', (e) => handleKey(e.code, true));
+            document.addEventListener('keyup', (e) => handleKey(e.code, false));
+            document.addEventListener('pointerdown', handleInteract);
+            window.addEventListener('resize', onWindowResize);
+            
+            updateWeaponVisibility();
+            
+            // 自動觸發載入模型流程
+            autoLoadModel();
+        }
+
+        // === 自動下載伺服器上的 GLB ===
+        function autoLoadModel() {
+            const loader = new GLTFLoader();
+            const loadingText = document.getElementById('loading-text');
+
+            loader.load(
+                MODEL_URL,
+                function (gltf) {
+                    if (currentModel) scene.remove(currentModel);
+                    currentModel = gltf.scene;
+                    scene.add(currentModel);
+
+                    const box = new THREE.Box3().setFromObject(currentModel);
+                    sceneBox.center = box.getCenter(new THREE.Vector3());
+                    sceneBox.size = box.getSize(new THREE.Vector3());
+                    sceneBox.min = box.min;
+                    sceneBox.max = box.max;
+
+                    const maxDim = Math.max(sceneBox.size.x, sceneBox.size.y, sceneBox.size.z);
+                    camera.position.x = sceneBox.center.x;
+                    camera.position.z = sceneBox.center.z;
+                    camera.position.y = sceneBox.min.y + (sceneBox.size.y * 0.16); 
+
+                    baseMovementSpeed = Math.max(maxDim * 0.4, 5.0);
+                    currentMovementSpeed = baseMovementSpeed;
+                    camera.far = maxDim * 10; camera.updateProjectionMatrix();
+
+                    setupPanel.style.display = 'none';
+                    startPanel.style.display = 'flex';
+                },
+                function (xhr) {
+                    if (xhr.total > 0) {
+                        const percent = Math.round((xhr.loaded / xhr.total) * 100);
+                        loadingText.innerText = `下載地圖資源中... ${percent}%`;
+                    } else {
+                        loadingText.innerText = `下載地圖資源中...`;
+                    }
+                },
+                function (error) {
+                    console.error(error);
+                    loadingText.innerText = '載入失敗！請確認 campus.glb 是否有上傳。';
+                    loadingText.classList.replace('text-blue-400', 'text-red-500');
+                }
+            );
+        }
+
+        // === 武器顯示控制 ===
+        function updateWeaponVisibility() {
+            if (currentVehicle) {
+                gunGroup.visible = false; 
+                knifeGroup.visible = false;
+                return;
+            }
+            
+            const w = ownedWeapons[currentWeaponIndex];
+            if (w === 'gun') {
+                gunGroup.visible = true; knifeGroup.visible = false;
+                weaponIcon.innerText = '🔫'; document.getElementById('ammo-count').style.display = 'inline';
+            } else if (w === 'knife') {
+                gunGroup.visible = false; knifeGroup.visible = true;
+                weaponIcon.innerText = '🔪'; document.getElementById('ammo-count').style.display = 'none';
+            }
+        }
+
+        function cycleWeapon() {
+            if (currentVehicle) return;
+            currentWeaponIndex = (currentWeaponIndex + 1) % ownedWeapons.length;
+            updateWeaponVisibility();
+        }
+
+        // === 購買與成功動畫 ===
+        function showBuySuccess(btnElement, originalHtml) {
+            btnElement.innerHTML = `<span class="text-xl text-green-400 font-bold">✅ 購買成功！(已空投至前方)</span>`;
+            setTimeout(() => { if(btnElement) btnElement.innerHTML = originalHtml; }, 1500);
+        }
+
+        window.buyItem = function(type, price, btnElement) {
+            if (coins >= price) {
+                coins -= price;
+                playSound('buy');
+                document.getElementById('shop-coins').innerText = coins;
+                updateHUD();
+                
+                const originalHtml = btnElement ? btnElement.innerHTML : '';
+
+                if (type === 'ammo') {
+                    ammo += 30;
+                    if(btnElement) showBuySuccess(btnElement, originalHtml);
+                } else if (type === 'knife') {
+                    if (!ownedWeapons.includes('knife')) ownedWeapons.push('knife');
+                    if(btnElement) {
+                        btnElement.innerHTML = `<span class="text-xl">🔪 戰鬥小刀</span><span class="text-gray-400 font-bold text-xl">已購買</span>`;
+                        btnElement.disabled = true;
+                    }
+                } else if (type === 'car' || type === 'motorcycle') {
+                    spawnVehicle(type);
+                    if(btnElement) showBuySuccess(btnElement, originalHtml);
+                }
+            } else {
+                alert("金幣不足！");
+            }
+        };
+
+        // === 載具系統 ===
+        function spawnVehicle(type) {
+            const vGroup = new THREE.Group();
+            const unit = (camera.position.y - sceneBox.min.y) / 32;
+            
+            if (type === 'car') {
+                const body = new THREE.Mesh(new THREE.BoxGeometry(24*unit, 12*unit, 50*unit), new THREE.MeshLambertMaterial({ color: 0xcc2222 }));
+                body.position.y = 8*unit;
+                const roof = new THREE.Mesh(new THREE.BoxGeometry(20*unit, 10*unit, 24*unit), new THREE.MeshLambertMaterial({ color: 0x111111 }));
+                roof.position.set(0, 19*unit, 4*unit); 
+                const hlMat = new THREE.MeshBasicMaterial({ color: 0xffffaa });
+                const hl1 = new THREE.Mesh(new THREE.BoxGeometry(4*unit, 4*unit, 1*unit), hlMat);
+                hl1.position.set(-8*unit, 8*unit, -25.1*unit);
+                const hl2 = new THREE.Mesh(new THREE.BoxGeometry(4*unit, 4*unit, 1*unit), hlMat);
+                hl2.position.set(8*unit, 8*unit, -25.1*unit);
+                
+                vGroup.add(body, roof, hl1, hl2);
+                vGroup.userData = { type: 'car', radius: 50*unit, speedMulti: 3.5 };
+            } else {
+                const body = new THREE.Mesh(new THREE.BoxGeometry(8*unit, 14*unit, 30*unit), new THREE.MeshLambertMaterial({ color: 0x2222cc }));
+                body.position.y = 9*unit;
+                const hl = new THREE.Mesh(new THREE.BoxGeometry(4*unit, 4*unit, 1*unit), new THREE.MeshBasicMaterial({ color: 0xffffaa }));
+                hl.position.set(0, 12*unit, -15.1*unit);
+                
+                vGroup.add(body, hl);
+                vGroup.userData = { type: 'motorcycle', radius: 30*unit, speedMulti: 2.5 };
+            }
+
+            const dir = new THREE.Vector3();
+            camera.getWorldDirection(dir);
+            dir.y = 0; if (dir.lengthSq() < 0.001) dir.z = -1;
+            dir.normalize();
+            
+            const distance = 40 * unit; 
+            vGroup.position.copy(camera.position).add(dir.clone().multiplyScalar(distance));
+            vGroup.position.y = sceneBox.min.y + (150 * unit);
+            vGroup.lookAt(vGroup.position.clone().add(dir));
+            vGroup.userData.isDropping = true;
+
+            scene.add(vGroup);
+            vehicles.push(vGroup);
+        }
+
+        function toggleVehicle() {
+            if (currentVehicle) {
+                currentVehicle = null;
+                currentMovementSpeed = baseMovementSpeed;
+                vehicleHud.style.display = 'none';
+                updateWeaponVisibility();
+            } else {
+                const unit = (camera.position.y - sceneBox.min.y) / 32;
+                let closest = null, minDist = Infinity;
+                
+                vehicles.forEach(v => {
+                    const dist2D = Math.hypot(v.position.x - camera.position.x, v.position.z - camera.position.z);
+                    if (dist2D < (120 * unit) && dist2D < minDist) { 
+                        closest = v; minDist = dist2D;
+                    }
+                });
+                
+                if (closest) {
+                    currentVehicle = closest;
+                    currentMovementSpeed = baseMovementSpeed * currentVehicle.userData.speedMulti;
+                    vehicleHud.style.display = 'flex';
+                    updateWeaponVisibility();
+                }
+            }
+        }
+
+        function handleKey(code, isDown) {
+            switch (code) {
+                case 'ArrowUp': case 'KeyW': moveForward = isDown; break;
+                case 'ArrowLeft': case 'KeyA': moveLeft = isDown; break;
+                case 'ArrowDown': case 'KeyS': moveBackward = isDown; break;
+                case 'ArrowRight': case 'KeyD': moveRight = isDown; break;
+            }
+            if (isDown && code === 'KeyC') cycleWeapon();
+            if (isDown && code === 'KeyF') toggleVehicle();
+        }
+
+        function handleInteract(event) {
+            if (!controls.isLocked || isGameOver) return;
+            
+            if (event.button === 2) { 
+                pendingShopOpen = true; controls.unlock(); return;
+            }
+
+            if (currentVehicle) return; 
+
+            if (event.button === 0) { 
+                const now = performance.now();
+                if (now - lastShootTime < 200) return; 
+                lastShootTime = now;
+
+                const weapon = ownedWeapons[currentWeaponIndex];
+
+                if (weapon === 'gun' && ammo > 0) {
+                    ammo--; updateHUD(); playSound('shoot');
+                    gunGroup.position.z = -0.25; gunGroup.rotation.x = 0.15;
+                    setTimeout(() => { gunGroup.position.z = -0.4; gunGroup.rotation.x = 0; }, 50);
+
+                    const bulletGeo = new THREE.SphereGeometry(Math.max(sceneBox.size.y * 0.003, 0.05), 8, 8);
+                    const bullet = new THREE.Mesh(bulletGeo, new THREE.MeshBasicMaterial({ color: 0xffff00 }));
+                    
+                    const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+                    bullet.position.copy(camera.position).add(dir.clone().multiplyScalar(sceneBox.size.y * 0.02)); 
+                    bullet.userData.velocity = dir.multiplyScalar(baseMovementSpeed * 4); 
+                    bullet.userData.life = 2.0; 
+                    
+                    scene.add(bullet); bullets.push(bullet);
+
+                } else if (weapon === 'gun' && ammo <= 0) {
+                    playSound('empty');
+                } else if (weapon === 'knife') {
+                    playSound('knife');
+                    knifeGroup.rotation.x = -Math.PI / 4;
+                    setTimeout(() => knifeGroup.rotation.x = Math.PI / 4, 150);
+
+                    let hit = false;
+                    const unit = (camera.position.y - sceneBox.min.y) / 32;
+                    const reach = 80 * unit; 
+                    
+                    const camDir2D = new THREE.Vector3(); 
+                    camera.getWorldDirection(camDir2D);
+                    camDir2D.y = 0; camDir2D.normalize();
+
+                    for (let j = enemies.length - 1; j >= 0; j--) {
+                        const e = enemies[j];
+                        const eDx = e.position.x - camera.position.x, eDz = e.position.z - camera.position.z;
+                        const dist2D = Math.hypot(eDx, eDz);
+                        const eDir2D = new THREE.Vector3(eDx, 0, eDz).normalize();
+                        
+                        if (dist2D < reach && camDir2D.dot(eDir2D) > 0.3) {
+                            scene.remove(e); enemies.splice(j, 1);
+                            hit = true; playSound('enemyHurt'); spawnItem(e.position);
+                        }
+                    }
+                }
+            }
+        }
+
+        function spawnEnemy() {
+            if (!sceneBox.size || enemies.length > 15) return;
+
+            const unit = (camera.position.y - sceneBox.min.y) / 32; 
+            const enemyGroup = new THREE.Group();
+
+            const matBody = new THREE.MeshLambertMaterial({ color: 0x2e7d32 });
+            const matHead = new THREE.MeshLambertMaterial({ color: 0x557a2b });
+            const matLeg = new THREE.MeshLambertMaterial({ color: 0x1a237e });
+            const matFace = new THREE.MeshBasicMaterial({ color: 0x000000 });
+
+            const head = new THREE.Mesh(new THREE.BoxGeometry(8*unit, 8*unit, 8*unit), matHead);
+            head.position.y = 28 * unit;
+            const leftEye = new THREE.Mesh(new THREE.BoxGeometry(1.5*unit, 1.5*unit, 1.5*unit), matFace);
+            leftEye.position.set(-2*unit, 29*unit, -4.1*unit);
+            const rightEye = new THREE.Mesh(new THREE.BoxGeometry(1.5*unit, 1.5*unit, 1.5*unit), matFace);
+            rightEye.position.set(2*unit, 29*unit, -4.1*unit);
+            const mouth = new THREE.Mesh(new THREE.BoxGeometry(4*unit, 1.5*unit, 1.5*unit), matFace);
+            mouth.position.set(0, 26*unit, -4.1*unit);
+
+            const body = new THREE.Mesh(new THREE.BoxGeometry(8*unit, 12*unit, 4*unit), matBody);
+            body.position.y = 18 * unit;
+
+            const leftArm = new THREE.Mesh(new THREE.BoxGeometry(4*unit, 4*unit, 12*unit), matHead);
+            leftArm.position.set(-6*unit, 22*unit, -4*unit);
+            const rightArm = new THREE.Mesh(new THREE.BoxGeometry(4*unit, 4*unit, 12*unit), matHead);
+            rightArm.position.set(6*unit, 22*unit, -4*unit);
+
+            const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(4*unit, 12*unit, 4*unit), matLeg);
+            leftLeg.position.set(-2*unit, 6*unit, 0); 
+            const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(4*unit, 12*unit, 4*unit), matLeg);
+            rightLeg.position.set(2*unit, 6*unit, 0);
+
+            enemyGroup.add(head, leftEye, rightEye, mouth, body, leftArm, rightArm, leftLeg, rightLeg);
+
+            let rx, rz;
+            do {
+                rx = sceneBox.center.x + (Math.random() - 0.5) * sceneBox.size.x * 0.8;
+                rz = sceneBox.center.z + (Math.random() - 0.5) * sceneBox.size.z * 0.8;
+            } while (Math.hypot(rx - camera.position.x, rz - camera.position.z) < sceneBox.size.y * 0.2);
+
+            enemyGroup.position.set(rx, sceneBox.min.y, rz);
+            enemyGroup.userData.radius = 6 * unit; 
+            enemyGroup.userData.unit = unit;       
+            enemyGroup.userData.animTime = 0;      
+            enemyGroup.userData.leftLeg = leftLeg;
+            enemyGroup.userData.rightLeg = rightLeg;
+            
+            scene.add(enemyGroup);
+            enemies.push(enemyGroup);
+        }
+
+        function spawnItem(pos) {
+            const size = sceneBox.size.y * 0.06; 
+            const geo = new THREE.CylinderGeometry(size*0.8, size*0.8, size*0.2, 16);
+            const mat = new THREE.MeshLambertMaterial({ color: 0xfacc15, emissive: 0xca8a04 });
+            const item = new THREE.Mesh(geo, mat);
+            
+            item.rotation.x = Math.PI / 2;
+            item.position.copy(pos);
+            item.position.y = sceneBox.min.y + size; 
+            item.userData.type = 'coin';
+            item.userData.life = 15.0; 
+            
+            scene.add(item);
+            items.push(item);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function updateHUD() {
+            document.getElementById('health-text').innerText = Math.ceil(health);
+            document.getElementById('health-bar').style.width = Math.max(0, health) + '%';
+            document.getElementById('ammo-count').innerText = ammo;
+            document.getElementById('coin-count').innerText = coins;
+        }
+
+        function restartGame() {
+            health = 100; ammo = 50; coins = 50; isGameOver = false;
+            
+            bullets.forEach(b => scene.remove(b)); bullets.length = 0;
+            enemies.forEach(e => scene.remove(e)); enemies.length = 0;
+            items.forEach(i => scene.remove(i)); items.length = 0;
+            vehicles.forEach(v => scene.remove(v)); vehicles.length = 0;
+            
+            currentVehicle = null; currentMovementSpeed = baseMovementSpeed;
+            ownedWeapons = ['gun']; currentWeaponIndex = 0; updateWeaponVisibility(); 
+            const knifeBtn = document.getElementById('buy-knife-btn');
+            knifeBtn.disabled = false;
+            knifeBtn.innerHTML = `<span class="text-xl">🔪 戰鬥小刀</span><span class="text-yellow-400 font-bold text-xl">10 🪙</span>`;
+            
+            updateHUD();
+            gameOverPanel.style.display = 'none'; uiLayer.style.display = 'none';
+            camera.position.x = sceneBox.center.x; camera.position.z = sceneBox.center.z;
+            controls.lock();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = performance.now();
+            const delta = Math.min((time - prevTime) / 1000, 0.1);
+
+            if (controls.isLocked === true && !isGameOver) {
+                // 移動與載具位置同步
+                velocity.x -= velocity.x * 10.0 * delta;
+                velocity.z -= velocity.z * 10.0 * delta;
+
+                direction.z = Number(moveForward) - Number(moveBackward);
+                direction.x = Number(moveRight) - Number(moveLeft);
+                direction.normalize();
+
+                if (moveForward || moveBackward) velocity.z -= direction.z * currentMovementSpeed * delta;
+                if (moveLeft || moveRight) velocity.x -= direction.x * currentMovementSpeed * delta;
+
+                controls.moveRight(-velocity.x * delta);
+                controls.moveForward(-velocity.z * delta);
+
+                if (sceneBox.min) camera.position.y = sceneBox.min.y + (sceneBox.size.y * 0.16);
+
+                vehicles.forEach(v => {
+                    if (v.userData && v.userData.isDropping) {
+                        v.position.y -= baseMovementSpeed * 2 * delta; 
+                        if (v.position.y <= sceneBox.min.y) {
+                            v.position.y = sceneBox.min.y;
+                            v.userData.isDropping = false; 
+                        }
+                    }
+                });
+
+                if (currentVehicle) {
+                    const dir = new THREE.Vector3(); camera.getWorldDirection(dir); dir.y = 0; dir.normalize();
+                    currentVehicle.position.x = camera.position.x;
+                    currentVehicle.position.z = camera.position.z;
+                    currentVehicle.position.y = sceneBox.min.y; 
+                    currentVehicle.lookAt(currentVehicle.position.clone().add(dir));
+                }
+
+                for (let i = bullets.length - 1; i >= 0; i--) {
+                    const b = bullets[i];
+                    const moveStep = b.userData.velocity.clone().multiplyScalar(delta);
+                    const moveDist = moveStep.length();
+                    b.position.add(moveStep);
+                    b.userData.life -= delta;
+
+                    let hit = false;
+                    for (let j = enemies.length - 1; j >= 0; j--) {
+                        const e = enemies[j];
+                        const enemyCenter = e.position.clone();
+                        enemyCenter.y += 16 * e.userData.unit; 
+
+                        if (b.position.distanceTo(enemyCenter) < (12 * e.userData.unit) + moveDist) {
+                            scene.remove(e); enemies.splice(j, 1);
+                            hit = true; playSound('enemyHurt'); spawnItem(e.position);
+                            break;
+                        }
+                    }
+
+                    if (hit || b.userData.life <= 0) { scene.remove(b); bullets.splice(i, 1); }
+                }
+
+                enemySpawnTimer += delta;
+                if (enemySpawnTimer > 2.0) { spawnEnemy(); enemySpawnTimer = 0; }
+
+                for (let i = enemies.length - 1; i >= 0; i--) {
+                    const e = enemies[i];
+                    e.lookAt(camera.position.x, e.position.y, camera.position.z);
+                    e.translateZ(baseMovementSpeed * 0.08 * delta);
+
+                    e.userData.animTime += delta * 8;
+                    const swing = Math.sin(e.userData.animTime) * 4 * e.userData.unit;
+                    e.userData.leftLeg.position.z = swing; e.userData.rightLeg.position.z = -swing;
+
+                    const distToPlayer = Math.hypot(e.position.x - camera.position.x, e.position.z - camera.position.z);
+                    
+                    if (currentVehicle) {
+                        if (distToPlayer < currentVehicle.userData.radius) {
+                            scene.remove(e); enemies.splice(i, 1);
+                            playSound('enemyHurt'); spawnItem(e.position);
+                        }
+                    } else {
+                        if (distToPlayer < e.userData.radius + (sceneBox.size.y * 0.05)) {
+                            health -= 20 * delta; updateHUD();
+                            document.getElementById('damage-overlay').style.opacity = '0.4';
+                            setTimeout(() => document.getElementById('damage-overlay').style.opacity = '0', 100);
+                            
+                            if (health <= 0) {
+                                isGameOver = true; controls.unlock();
+                                hud.style.display = 'none';
+                                document.getElementById('final-score').innerText = coins;
+                                gameOverPanel.style.display = 'flex'; uiLayer.style.display = 'flex';
+                            }
+                        }
+                    }
+                }
+
+                for (let i = items.length - 1; i >= 0; i--) {
+                    const item = items[i];
+                    item.rotation.y += delta * 2; item.userData.life -= delta;
+                    item.position.y += Math.sin(time * 0.005) * (sceneBox.size.y * 0.002);
+
+                    const iDx = item.position.x - camera.position.x, iDz = item.position.z - camera.position.z;
+                    
+                    const pickupRadius = currentVehicle ? sceneBox.size.y * 0.15 : sceneBox.size.y * 0.08;
+                    if (Math.hypot(iDx, iDz) < pickupRadius) {
+                        coins += 1; playSound('coin');
+                        updateHUD(); scene.remove(item); items.splice(i, 1); continue;
+                    }
+
+                    if (item.userData.life <= 0) { scene.remove(item); items.splice(i, 1); }
+                }
+            }
+
+            prevTime = time;
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
